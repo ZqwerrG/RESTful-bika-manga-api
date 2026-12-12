@@ -1,6 +1,6 @@
 Flask>=3.0,<4
 requests>=2.32,<3
 Pillow>=12,<13
-pycryptodome>=3.21,<4
 redis>=5,<7
 gunicorn>=23,<26; sys_platform != 'win32'
+python-dotenv[cli]>=1.0,<2

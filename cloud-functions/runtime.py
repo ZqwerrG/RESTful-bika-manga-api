@@ -39,7 +39,9 @@ def public_url():
 
 
 def scope():
-    return hashlib.sha256((request.headers.get("Cookie","")+"\0"+request.headers.get("Authorization","")).encode()).hexdigest() if has_request_context() else "anonymous"
+    if not has_request_context(): return "anonymous"
+    identity=[request.headers.get("Cookie",""),request.headers.get("Authorization",""),getattr(g,"source_identity","")]
+    return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
 
 
 class Cache:
@@ -69,7 +71,7 @@ class Cache:
             with db: yield db
         finally: db.close()
     def key(self,value):
-        return os.environ.get("CACHE_NAMESPACE","bilibili")+":"+hashlib.sha256(json.dumps(value,sort_keys=True,default=str).encode()).hexdigest()
+        return os.environ.get("CACHE_NAMESPACE","pica")+":"+hashlib.sha256(json.dumps(value,sort_keys=True,default=str).encode()).hexdigest()
     def delete(self,key):
         with self.guard:
             item=self.items.pop(key,None)
@@ -260,7 +262,7 @@ def create_app(name):
     @app.after_request
     def finish(response):
         existing=response.headers.get("Cache-Control","")
-        private=bool(request.headers.get("Cookie") or request.headers.get("Authorization"))
+        private=bool(request.headers.get("Cookie") or request.headers.get("Authorization") or getattr(g,"private_source",False))
         policy=existing if existing.startswith("private") else "private, no-store" if private else "no-store" if response.status_code>=400 else "public, max-age=86400" if response.mimetype in ("image/jpeg","image/png","application/octet-stream") else "private, no-cache"
         response.headers["Cache-Control"]=policy; response.headers["CDN-Cache-Control"]=policy
         if response.status_code>=400 and response.is_json:

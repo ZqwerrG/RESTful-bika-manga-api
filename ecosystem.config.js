@@ -1,8 +1,8 @@
 module.exports = {
   apps: [{
-    name: 'bilibili-manga-api',
-    script: 'gunicorn',
-    args: '-c gunicorn.conf.py index:app',
+    name: 'pica-manga-api',
+    script: 'dotenv',
+    args: '-f .env run -- gunicorn -c gunicorn.conf.py index:app',
     interpreter: 'none',
     instances: 1,
     autorestart: true,
@@ -11,7 +11,7 @@ module.exports = {
     env: {
       PORT: 3003,
       CACHE_DB: './data/cache.sqlite3',
-      CACHE_NAMESPACE: 'bilibili',
+      CACHE_NAMESPACE: 'pica',
       IMAGE_CONCURRENCY: '1',
       IMAGE_GLOBAL_CONCURRENCY: '2'
     },
