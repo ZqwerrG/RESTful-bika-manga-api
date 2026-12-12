@@ -3,7 +3,7 @@ import os
 bind = "127.0.0.1:" + os.environ.get("PORT", "3003")
 workers = int(os.environ.get("WEB_WORKERS", "2"))
 worker_class = "gthread"
-threads = int(os.environ.get("WEB_THREADS", "2"))
+threads = int(os.environ.get("WEB_THREADS", "8"))
 timeout = 60
 graceful_timeout = 30
 max_requests = int(os.environ.get("WEB_MAX_REQUESTS", "1000"))

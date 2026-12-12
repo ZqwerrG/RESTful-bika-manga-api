@@ -145,7 +145,52 @@ class Cache:
         finally: self.release(key,owner)
 
 
-cache=Cache(); local=threading.local(); cold=threading.BoundedSemaphore(int(os.environ.get("IMAGE_CONCURRENCY","1")))
+cache=Cache(); local=threading.local()
+IMAGE_CONCURRENCY=int(os.environ.get("IMAGE_CONCURRENCY","4"))
+IMAGE_GLOBAL_CONCURRENCY=int(os.environ.get("IMAGE_GLOBAL_CONCURRENCY","8"))
+IMAGE_PROCESS_CONCURRENCY=int(os.environ.get("IMAGE_PROCESS_CONCURRENCY","1"))
+IMAGE_QUEUE_TIMEOUT_SECONDS=float(os.environ.get("IMAGE_QUEUE_TIMEOUT_SECONDS","5"))
+cold=threading.BoundedSemaphore(IMAGE_CONCURRENCY)
+processors=threading.BoundedSemaphore(IMAGE_PROCESS_CONCURRENCY)
+
+
+@contextlib.contextmanager
+def image_slot():
+    # Downloads overlap; large decoded images have a separate, smaller limit.
+    deadline=time.monotonic()+min(IMAGE_QUEUE_TIMEOUT_SECONDS,budget())
+    if not cold.acquire(timeout=max(0,deadline-time.monotonic())):
+        raise ApiError(503,"图片下载队列繁忙")
+    owner,slot=uuid.uuid4().hex,None
+    try:
+        while slot is None:
+            budget()
+            for i in range(IMAGE_GLOBAL_CONCURRENCY):
+                candidate=cache.key(["slot",i])
+                if cache.claim(candidate,owner):
+                    slot=candidate
+                    break
+            if slot is not None:
+                break
+            remaining=min(deadline-time.monotonic(),budget())
+            if remaining<=0:
+                raise ApiError(503,"图片下载队列繁忙")
+            time.sleep(min(.04,remaining))
+        yield
+    finally:
+        if slot is not None:
+            cache.release(slot,owner)
+        cold.release()
+
+
+@contextlib.contextmanager
+def processing_slot():
+    if not processors.acquire(timeout=min(IMAGE_QUEUE_TIMEOUT_SECONDS,budget())):
+        raise ApiError(503,"图片处理队列繁忙")
+    try:
+        budget()
+        yield
+    finally:
+        processors.release()
 
 
 class Http:
@@ -221,19 +266,12 @@ def serve(value,loader,default=600,ttl=86400):
     options=params(default); inferred=options[2] in ("lvgl","lvgl9") and "lvgl" not in request.args
     key=cache.key([VERSION,value,scope(),options])
     def generate():
-        if not cold.acquire(timeout=min(1,budget())): raise ApiError(503,"图片处理繁忙")
-        owner,slot=uuid.uuid4().hex,None
-        try:
-            for i in range(int(os.environ.get("IMAGE_GLOBAL_CONCURRENCY","2"))):
-                candidate=cache.key(["slot",i])
-                if cache.claim(candidate,owner): slot=candidate; break
-            if slot is None: raise ApiError(503,"图片处理繁忙")
+        with image_slot():
             source=loader()
-            with (Image.open(io.BytesIO(source)) if isinstance(source,bytes) else source) as image: body,info=process(image,options)
+            with processing_slot():
+                with (Image.open(io.BytesIO(source)) if isinstance(source,bytes) else source) as image:
+                    body,info=process(image,options)
             header=json.dumps(info).encode(); return struct.pack("<I",len(header))+header+body
-        finally:
-            if slot: cache.release(slot,owner)
-            cold.release()
     packed,hit=cache.load(key,generate,ttl); n=struct.unpack("<I",packed[:4])[0]; info=json.loads(packed[4:4+n]); body=packed[4+n:]
     etag=f'"{hashlib.sha256(body).hexdigest()[:32]}"'; if_none_match=request.headers.get("If-None-Match")
     if if_none_match and etag in [tag.strip() for tag in if_none_match.split(",")]:
@@ -277,7 +315,14 @@ def create_app(name):
     @app.errorhandler(ApiError)
     def error(e): return jsonify(code=e.status,message=e.message),e.status,{"Retry-After":str(e.retry_after)}
     @app.get("/health/runtime")
-    def runtime_health(): return jsonify(status="ok",processor=VERSION,memory_bytes=cache.size,cache="sqlite" if cache.path else "memory",coordination="redis" if cache.redis else "sqlite" if cache.path else "process")
+    def runtime_health():
+        return jsonify(status="ok",processor=VERSION,memory_bytes=cache.size,
+                       cache="sqlite" if cache.path else "memory",
+                       coordination="redis" if cache.redis else "sqlite" if cache.path else "process",
+                       image_concurrency=IMAGE_CONCURRENCY,
+                       image_global_concurrency=IMAGE_GLOBAL_CONCURRENCY,
+                       image_process_concurrency=IMAGE_PROCESS_CONCURRENCY,
+                       image_queue_timeout_seconds=IMAGE_QUEUE_TIMEOUT_SECONDS)
     @app.errorhandler(Exception)
     def unexpected(e):
         status=getattr(e,"status",getattr(e,"code",502))

@@ -62,13 +62,29 @@ Vercel 使用根 `index.py`；EdgeOne 使用 `cloud-functions/index.py` 和 `clo
 
 ## 资源和缓存限制
 
-默认 2 worker × 2 thread，单 worker 冷图片并发 1、全局 2，内存缓存 64 MiB / worker、
-磁盘内容缓存 512 MiB。SQLite 事务原子提交、90 秒所有者租约、TTL 和容量淘汰；
-实际磁盘还包含 WAL / 空闲页。共享协调异常返回 503，避免不受限回源。
+默认同时下载 4 张图片，每个进程同时解码 / 缩放 / 编码 1 张，下载阶段可以重叠。
+本地或共享配额占满时最多排队 5 秒；处理阶段另有最多 5 秒的等待，两段都受请求总预算限制。
+缓存命中直接返回，相同图片的并发请求仍只下载和处理一次。
 
-默认下载限制 20 MiB、解码限制 3200 万像素、响应限制 4 MiB。
-`MEMORY_CACHE_BYTES`、`DISK_CACHE_BYTES`、`IMAGE_CONCURRENCY`、`IMAGE_GLOBAL_CONCURRENCY`、
-`REQUEST_BUDGET_SECONDS`、`MAX_DOWNLOAD_BYTES`、`MAX_IMAGE_PIXELS`、`MAX_OUTPUT_BYTES` 可覆盖默认值。
+| 环境变量 | 默认值 | 作用 |
+| --- | --- | --- |
+| `IMAGE_CONCURRENCY` | `4` | 每个进程中下载及等待处理的冷图片数量上限 |
+| `IMAGE_GLOBAL_CONCURRENCY` | `8` | 共享缓存中的冷图片数量上限；没有 SQLite / Redis 时仅在当前进程内生效 |
+| `IMAGE_PROCESS_CONCURRENCY` | `1` | 每个进程中同时解码及编码的图片数量上限，单独控制大图内存峰值 |
+| `IMAGE_QUEUE_TIMEOUT_SECONDS` | `5` | 下载配额、处理配额各自的最长等待秒数，仍受请求预算限制 |
+| `WEB_WORKERS` / `WEB_THREADS` | `2` / `8` | 仅 Gunicorn / VPS 的 worker 数和每个 worker 的请求线程数 |
+
+EdgeOne 在环境变量中设置前四项并重新部署，`WEB_WORKERS` / `WEB_THREADS` 不控制平台运行时。
+如果已有 `IMAGE_CONCURRENCY=1` / `IMAGE_GLOBAL_CONCURRENCY=2`，需要覆盖旧值。
+部署后检查 `/health/runtime` 返回的 `image_concurrency`、`image_global_concurrency`、
+`image_process_concurrency`、`image_queue_timeout_seconds`，确认实际加载的配置。
+应用配额只限制同时进入应用的请求；客户端也需要并发请求图片，串行下载不会自动变成并行。
+
+内存缓存默认 64 MiB / worker，磁盘内容缓存 512 MiB。
+SQLite 事务原子提交、90 秒所有者租约、TTL 和容量淘汰；实际磁盘还包含 WAL / 空闲页。
+共享协调异常返回 503，避免不受限回源。默认下载限制 20 MiB、解码限制 3200 万像素、响应限制 4 MiB。
+`MEMORY_CACHE_BYTES`、`DISK_CACHE_BYTES`、`REQUEST_BUDGET_SECONDS`、`MAX_DOWNLOAD_BYTES`、
+`MAX_IMAGE_PIXELS`、`MAX_OUTPUT_BYTES` 可覆盖默认值。
 
 图片成品缓存命中优先于章节元数据与上游解析。正文按章节 ID 和有序图片路径生成内容版本，
 分页过程中章节 ID / 页数变化返回 409。图片处理继续支持 JPEG / PNG / LVGL 8/9，

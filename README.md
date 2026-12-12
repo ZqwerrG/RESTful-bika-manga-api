@@ -96,6 +96,11 @@ EdgeOne 的两个入口和 Vercel / Gunicorn 的根入口共享 `cloud-functions
 `PUBLIC_URL` 可指定公网地址与反向代理前缀；留空时识别 `Eo-Pages-Host` / `X-Forwarded-Host` / `X-Forwarded-Proto`。
 完整环境变量、缓存和部署步骤见 [部署说明](docs/DEPLOYMENT.md)。
 
+图片默认并发下载 4 张、每个进程同时处理 1 张，配额占满时最多排队 5 秒。
+可通过 `IMAGE_CONCURRENCY`、`IMAGE_GLOBAL_CONCURRENCY`、`IMAGE_PROCESS_CONCURRENCY`、
+`IMAGE_QUEUE_TIMEOUT_SECONDS` 调整；`/health/runtime` 可查看已生效的值。
+已有部署需更新环境变量并重新部署，VPS 修改后重启服务。
+
 ## 许可
 
 MIT。漫画内容版权归原作者和权利人所有，请遵守来源平台的使用规则。
